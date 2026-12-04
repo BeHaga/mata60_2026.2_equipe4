@@ -1,0 +1,686 @@
+% Relatório do Marco 2 do EventOS (readequação, normalização e indexação).
+% Compilar com pdfLaTeX. Formatação oficial para capítulos de livros da SBC.
+\documentclass{SBCbookchapter}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english,brazilian]{babel}
+\usepackage{graphicx,array,tabularx,longtable,booktabs}
+\usepackage{caption}
+\DeclareCaptionFont{sbc}{\sffamily\bfseries\fontsize{10}{12}\selectfont}
+\captionsetup{font=sbc,labelsep=period,margin=8mm,
+  justification=justified,singlelinecheck=true,skip=6pt}
+% obeyspaces: preserva os espaços dentro dos trechos de código em \id{...}
+\PassOptionsToPackage{obeyspaces,spaces}{url}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\setcounter{chapter}{1}
+\author{Allan Barros Cruz, Bruno Henrique dos Santos Luz Santos,\newline
+João Vitor Conceição Araújo e Priscila Anjos Santos}
+\title{EventOS\\[0.4em]Readequação, normalização, consultas\\e otimização do banco de dados}
+\renewcommand{\arraystretch}{1.22}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\id}[1]{{\small\nolinkurl{#1}}}
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\begin{otherlanguage}{english}
+This report presents the second milestone of the EventOS database project, which covers the redesign and normalization of the database, the formulation of queries and their optimization through indexing. Following the feedback on the first milestone, the SQL script was rewritten in portable SQL, the missing keys and integrity constraints were declared, and the relations were normalized up to Boyce-Codd normal form. The synthetic data were generated again so that they follow the business rules of the project's scope. Fifty queries were then written, thirty intermediate and twenty advanced, each linked to the requirements it supports. Twenty of them, ten of each kind, were used to compare three indexing plans: single-column indexes on foreign keys, composite indexes, and covering indexes. Over 100 executions per query and plan, measured with EXPLAIN ANALYZE, the three plans achieved similar speedups, with means between 15.9 and 16.5 and medians between 4.6 and 5.0, which shows that most of the gain comes from indexing the foreign keys. The composite-index plan was adopted, since it performs as well as the covering plan while using 34\% less space.
+\end{otherlanguage}
+\end{abstract}
+
+\begin{resumo}
+\begin{otherlanguage}{brazilian}
+Este relatório apresenta o segundo marco do projeto de banco de dados do EventOS, que trata da readequação e da normalização do banco, da formulação de consultas e da otimização por indexação. A partir do feedback do primeiro marco, o script foi reescrito em SQL portável, as chaves e restrições de integridade que faltavam foram declaradas e as relações foram normalizadas até a forma normal de Boyce-Codd. Os dados sintéticos foram gerados novamente para respeitar as regras de negócio do recorte. Em seguida, foram escritas cinquenta consultas, trinta intermediárias e vinte avançadas, todas associadas a requisitos. Vinte delas, dez de cada tipo, serviram para comparar três planos de indexação: índices simples nas chaves estrangeiras, índices compostos e índices de cobertura. Em 100 execuções por consulta e plano, medidas com EXPLAIN ANALYZE, os três planos tiveram speedups parecidos, com média entre 15,9 e 16,5 e mediana entre 4,6 e 5,0, o que mostra que a maior parte do ganho vem de indexar as chaves estrangeiras. O plano adotado foi o de índices compostos, que tem desempenho equivalente ao de cobertura e ocupa 34\% menos espaço.
+\end{otherlanguage}
+\end{resumo}
+
+\section{Introdução}
+O EventOS é um sistema de informação para gerir os eventos científicos da Sociedade Brasileira de Tecnologia e Computação (SBTC). No primeiro marco, a equipe delimitou o minimundo em torno da inscrição principal de uma pessoa em uma edição de evento, incluindo o preço cobrado e o acompanhamento dos documentos e dos pagamentos, e implantou o banco de dados correspondente no PostgreSQL.
+
+Este segundo marco é avaliado em três pontos: a readequação e a normalização do banco de dados, a formulação de consultas e a otimização por indexação. O relatório segue essa ordem. A Seção~\ref{sec:melhorias} mostra como cada apontamento da correção do primeiro marco foi tratado, e a Seção~\ref{sec:normalizacao} descreve a aplicação das formas normais. As Seções~\ref{sec:novobanco} e~\ref{sec:implantacao} apresentam o novo banco e a forma como ele foi implantado e populado. A Seção~\ref{sec:consultas} traz as cinquenta consultas e os requisitos que elas atendem, e a Seção~\ref{sec:indexacao}, os planos de indexação e a análise de desempenho.
+
+O minimundo e os requisitos continuam os mesmos do primeiro marco: nenhum requisito foi incluído ou excluído. As mudanças corrigem a implantação e eliminam redundâncias.
+
+\section{Plano de readequação e normalização}\label{sec:melhorias}
+O plano de readequação foi montado a partir de duas fontes: os apontamentos da ficha de avaliação do primeiro marco e uma análise das dependências funcionais do esquema anterior. A Tabela~\ref{tab:feedback} mostra cada apontamento e a correção feita. A Tabela~\ref{tab:plano} reúne todas as ações do plano, com a origem de cada uma, os requisitos que ela atende e a seção do relatório em que é detalhada. Todo o novo banco é criado pelo arquivo \id{marco2.sql}, que contém a criação das tabelas, a população, os índices, as consultas e a exploração dos metadados. Os scripts usados para medir o desempenho ficam à parte, na pasta \id{medicao}.
+
+{\small
+\begin{longtable}{@{}P{4.6cm}P{9.5cm}@{}}
+\caption{Apontamentos da correção e mudanças realizadas}\label{tab:feedback}\\
+\toprule Apontamento & Correção \\
+\midrule\endfirsthead
+\toprule Apontamento & Correção \\
+\midrule\endhead
+\bottomrule\endfoot
+Regra 6: uso de \id{TEXT}/\id{TEXT[]}, arrays, \id{INSERT ... ON CONFLICT DO NOTHING} e \id{RETURNING} &
+Todos foram removidos, assim como o bloco \id{DO} em PL/pgSQL, o operador \id{::}, \id{NOW()}, o operador \id{\%} e \id{MD5()}. A população passou a usar apenas \id{INSERT ... SELECT} sobre tabelas auxiliares, removidas ao final (Seção~\ref{sec:portabilidade}). \\
+P1 e P2: a PK composta de \id{preco_categoria_faixa} descrita no relatório não existia no SQL &
+A tabela recebeu \id{PRIMARY KEY (ce_categoria, ce_faixa)}. A repetição de uma combinação, aceita na versão anterior, agora é rejeitada. \\
+P2: ausência de checagem de valores, períodos e situações e de unicidades de certificado e identificação &
+Foram declaradas 27 restrições \id{CHECK} nomeadas e restrições \id{UNIQUE} para CPF, passaporte, e-mail, código de validação e via de certificado (Tabela~\ref{tab:restricoes}). \\
+P2: \id{SELECT *} sobre os dados não constitui exploração de metadados &
+A exploração passou a consultar o \id{INFORMATION_SCHEMA}: tabelas, colunas, restrições, condição de cada \id{CHECK} e chaves estrangeiras (Seção~\ref{sec:metadados}). \\
+P2: o DDL forma uma árvore de dependências sem loop entre tabelas &
+A característica foi mantida: com as novas tabelas, o grafo de chaves estrangeiras continua sendo uma árvore (Seção~\ref{sec:arvore}). \\
+P1/Q3: a relação entre requisitos e modelo não demonstra quais restrições efetivam cada regra &
+Cada restrição recebeu um nome que identifica a tabela e a regra (prefixos \id{pk_}, \id{fk_}, \id{uq_} e \id{ck_}), e a Tabela~\ref{tab:restricoes} liga cada uma ao requisito correspondente. \\
+\end{longtable}
+}
+
+{\small
+\begin{longtable}{@{}P{0.8cm}P{4.6cm}P{2.6cm}P{3.6cm}P{1.6cm}@{}}
+\caption{Ações do plano de readequação e normalização e requisitos associados}\label{tab:plano}\\
+\toprule Ação & Descrição & Origem & Requisitos & Seção \\
+\midrule\endfirsthead
+\toprule Ação & Descrição & Origem & Requisitos & Seção \\
+\midrule\endhead
+\bottomrule\endfoot
+A1 & Substituir os recursos não portáveis do script & Regra 6 & RF28 & \ref{sec:portabilidade} \\
+A2 & Declarar a chave composta de \id{preco_categoria_faixa} & P1 e P2 & RF6, RF28 & \ref{sec:normalizacao} \\
+A3 & Declarar \id{CHECK} e \id{UNIQUE} para valores, períodos, situações e identificadores & P2 & RF3, RF4, RF6, RF8, RF9, RF13--RF15, RF22, RF28 & \ref{sec:novobanco} \\
+A4 & Explorar os metadados pelo \id{INFORMATION_SCHEMA} & P2 & RF28 & \ref{sec:metadados} \\
+A5 & Levar o grupo repetitivo de situações da inscrição para um histórico (1FN) & Análise de DF & RF9, RF20, RF27 & \ref{sec:normalizacao} \\
+A6 & Decompor a localidade da edição em cidade, UF e país (3FN) & Análise de DF & RF1, RF26 & \ref{sec:normalizacao} \\
+A7 & Remover o atributo derivado \id{ano_edicao} (3FN) & Análise de DF & RF1 & \ref{sec:normalizacao} \\
+A8 & Declarar as chaves candidatas restantes (FNBC) & Análise de DF & RF1, RF3, RF5, RF13, RF22 & \ref{sec:normalizacao} \\
+A9 & Preservar a árvore de dependências entre tabelas & P2 & RF28 & \ref{sec:arvore} \\
+A10 & Gerar dados coerentes com as regras e sem dependências espúrias & P1/Q3 e P2 & RF4, RF6, RF8, RF13, RF15, RF20, RF22 & \ref{sec:implantacao} \\
+A11 & Formular cinquenta consultas associadas aos requisitos & Enunciado do marco & Todos os mantidos no recorte & \ref{sec:consultas} \\
+A12 & Comparar três planos de indexação e adotar o de melhor custo-benefício & Enunciado do marco & RF3, RF4, RF6, RF8, RF9, RF13--RF15, RF20, RF22, RF26 & \ref{sec:indexacao} \\
+\end{longtable}
+}
+
+\section{Normalização}\label{sec:normalizacao}
+A normalização partiu do esquema implantado no primeiro marco, que tinha doze tabelas. Para cada tabela, a equipe identificou as dependências funcionais (DF) e verificou, nessa ordem, a primeira, a segunda e a terceira formas normais (1FN, 2FN e 3FN) e a forma normal de Boyce-Codd (FNBC), considerando todas as chaves candidatas, e não só a chave primária. As DF foram definidas pelo significado dos atributos no minimundo, e não pelos dados: um conjunto de dados não confirma uma DF, só pode refutá-la com um contraexemplo. Ainda assim, os dados gerados pelo script anterior, executado em um banco vazio, foram úteis para ilustrar as anomalias que cada violação permitia.
+
+\subsection{Primeira forma normal}
+Uma relação está na 1FN quando todos os seus atributos têm valores atômicos, isto é, quando não há atributos multivalorados, atributos compostos nem relações aninhadas. Além disso, como uma relação é um conjunto de tuplas, ela não admite linhas repetidas, o que exige uma chave.
+
+\noindent\textbf{Inscrição.} A tabela guardava a situação da inscrição em seis colunas: \id{status_atual}, \id{status_anterior}, \id{dt_mudanca_status}, \id{dt_confirmacao}, \id{dt_cancelamento} e \id{dt_credenciamento}. Cada coluna, isoladamente, tem valor atômico. Juntas, porém, elas representam um atributo multivalorado, o histórico de situações da inscrição, espremido em um número fixo de colunas: cada par (situação, data) ocupa uma coluna diferente, e só cabe a última transição. É esse o grupo repetitivo que a 1FN elimina. Nos dados anteriores, ele já aparecia inconsistente: as 1.250 inscrições PENDENTE tinham data de confirmação, as 1.250 CONFIRMADA não tinham, e a situação anterior registrada nas inscrições PENDENTE era CONFIRMADA.
+
+A correção seguiu a técnica usual da 1FN: o atributo multivalorado saiu de \id{inscricao} e deu origem à relação \id{historico_status_inscricao}, que recebe a chave da inscrição e guarda uma linha para cada situação assumida. A chave da nova relação é formada pela inscrição e pelo instante da mudança:
+
+\begin{center}
+\id{HISTORICO_STATUS_INSCRICAO (ce_inscricao, dt_status, status_inscricao)}
+\end{center}
+
+As colunas antigas continuam disponíveis na visão \id{vw_situacao_inscricao}, que calcula a partir do histórico a situação atual, a anterior, a data da última mudança e as datas de confirmação, cancelamento e credenciamento. Com essa decomposição, o RF9, que pede que as mudanças de situação possam ser rastreadas ao longo do tempo, passa a ser atendido por completo; no primeiro marco, ele era atendido só em parte.
+
+\noindent\textbf{Preço por categoria e faixa.} A tabela \id{preco_categoria_faixa} não tinha chave primária e aceitava linhas repetidas, problema apontado na correção e confirmado nos testes da equipe. Foi declarada a chave composta \id{(ce_categoria, ce_faixa)}.
+
+\subsection{Segunda forma normal}
+Uma relação está na 2FN quando está na 1FN e nenhum atributo não primo, isto é, que não pertence a nenhuma chave candidata, depende de apenas parte de uma chave candidata. A verificação só interessa às tabelas com chaves compostas. Duas delas têm chave primária composta: em \id{preco_categoria_faixa}, os dois preços dependem da combinação de categoria e faixa, e em \id{historico_status_inscricao}, a situação depende da inscrição e do instante. Outras cinco têm chaves candidatas compostas, declaradas com \id{UNIQUE}: \id{edicao (ce_evento, nr_edicao)}, \id{categoria_inscricao (ce_edicao, nm_categoria)}, \id{uf (ce_pais, sg_uf)}, \id{cidade (ce_uf, nm_cidade)} e \id{certificado (ce_inscricao, tp_certificado, nr_via)}. Em nenhuma delas uma parte da chave basta, sozinha, para determinar um atributo não primo: o evento não determina as datas de uma edição; a edição não determina as regras de uma categoria; o país não determina o nome de uma UF; a UF não identifica uma cidade; e a inscrição não determina a emissão de um certificado. Não há, portanto, dependências parciais.
+
+A mesma regra orientou uma decisão de modelagem. Para garantir que a categoria e a faixa de um preço pertençam à mesma edição, uma saída seria copiar a edição em \id{preco_categoria_faixa}. Essa coluna, porém, dependeria apenas de \id{ce_categoria}, que é parte da chave, e violaria a 2FN. Por isso, ela não foi incluída.
+
+\subsection{Terceira forma normal}
+Uma relação está na 3FN quando está na 2FN e nenhum atributo não chave depende de outro atributo não chave, isto é, quando não há dependências transitivas nem atributos derivados de outros campos da mesma tabela.
+
+\noindent\textbf{Localidade da edição.} Em \id{edicao}, havia a dependência transitiva \id{cp_id_edicao} $\rightarrow$ \id{uf_evento} $\rightarrow$ \id{pais_evento}: a unidade federativa determina o país, e \id{uf_evento} não é chave. Já o nome da cidade, sozinho, não determina a UF, porque há municípios com o mesmo nome em estados diferentes; o que identifica a cidade é o par \{\id{cidade_evento}, \id{uf_evento}\}. Repetidos em cada edição, esses dados permitiriam, por exemplo, registrar a mesma UF em países diferentes ou escrever a mesma cidade de formas diferentes. As três colunas foram substituídas por uma referência à cidade, e a hierarquia foi decomposta em três tabelas:
+
+\begin{center}
+\id{PAIS (cp_sg_pais, nm_pais)}\\
+\id{UF (cp_id_uf, sg_uf, nm_uf, ce_pais)}\\
+\id{CIDADE (cp_id_cidade, nm_cidade, ce_uf)}
+\end{center}
+
+Como edições remotas não têm cidade, a referência é opcional, e a restrição \id{ck_edicao_local} a exige nas demais modalidades.
+
+\noindent\textbf{Ano da edição.} O atributo \id{ano_edicao} é derivado de \id{dt_inicio_evento}, ou seja, vale a DF \id{dt_inicio_evento} $\rightarrow$ \id{ano_edicao}, cujo determinante não é chave. Nos dados anteriores, o ano não correspondia à data de início em 196 das 200 edições, exatamente o tipo de anomalia de atualização que a 3FN evita. O atributo foi removido, e o ano, quando necessário, é obtido com \id{EXTRACT(YEAR FROM dt_inicio_evento)}.
+
+\subsection{Forma normal de Boyce-Codd}
+Uma relação está na FNBC quando todo determinante de uma DF não trivial é superchave. Depois da 3FN, os determinantes que não eram chave primária eram todos chaves candidatas, que passaram a ser declaradas com \id{UNIQUE}:
+
+\begin{itemize}
+\item \id{evento}: \id{sg_evento}.
+\item \id{edicao}: \id{(ce_evento, nr_edicao)}. Nos dados anteriores, as quatro edições de cada um dos 50 eventos recebiam o mesmo número.
+\item \id{categoria_inscricao}: \id{(ce_edicao, nm_categoria)}.
+\item \id{pessoa}: \id{cpf_pessoa}, \id{passaporte_pessoa} e \id{email_pessoa}.
+\item \id{uf}: \id{(ce_pais, sg_uf)}; \id{cidade}: \id{(ce_uf, nm_cidade)}; \id{pais}: \id{nm_pais}.
+\item \id{pagamento}: \id{cd_transacao_externa}; \id{documento}: \id{ds_caminho_arquivo}.
+\item \id{certificado}: \id{cd_validacao} e \id{(ce_inscricao, tp_certificado, nr_via)}.
+\end{itemize}
+
+\subsection{Propriedades das decomposições}
+Uma decomposição precisa ser sem perda (\textit{lossless}): a junção das relações resultantes deve reproduzir exatamente a relação original, sem tuplas espúrias. Uma decomposição binária tem essa propriedade quando os atributos comuns às duas relações formam uma superchave de uma delas, e as duas decomposições feitas, a do histórico de situações e a da localidade, atendem a esse critério. Entre \id{inscricao} e \id{historico_status_inscricao}, o atributo comum é \id{cp_id_inscricao}, chave de \id{inscricao}. Entre \id{edicao} e \id{cidade}, é \id{cp_id_cidade}, chave de \id{cidade}, e o mesmo raciocínio vale para \id{cidade} e \id{uf} (\id{cp_id_uf}) e para \id{uf} e \id{pais} (\id{cp_sg_pais}). Já a remoção de \id{ano_edicao} não é uma decomposição, pois o atributo pode ser recalculado a partir de \id{dt_inicio_evento}.
+
+As decomposições também preservam as dependências. Cada DF identificada fica inteira dentro de uma das relações resultantes (\id{ce_pais}, por exemplo, é determinado pela chave de \id{uf}) e pode ser garantida pelas restrições dessa relação, sem precisar de junções.
+
+\subsection{Decisões mantidas}
+Algumas estruturas foram analisadas e mantidas, porque não violam as formas normais ou porque alterá-las contrariaria os requisitos:
+
+\begin{itemize}
+\item \textbf{Categoria por edição.} Nome, descrição e exigência de comprovação continuam em \id{categoria_inscricao}. Pelo RF5, categorias com o mesmo nome em edições diferentes podem ter regras diferentes. Não existe, portanto, a DF \id{nm_categoria} $\rightarrow$ \id{ind_exige_comprovacao}, e uma tabela única de tipos de categoria seria incorreta. Os novos dados mostram isso: a categoria ``Profissional / Pesquisador'' exige comprovação apenas em algumas edições.
+\item \textbf{Faixa sem referência à edição.} A faixa continua ligada às categorias pelo relacionamento N:M \textit{precifica}. Incluir a edição na faixa criaria um segundo caminho entre o preço e a edição.
+\item \textbf{Valor total da inscrição.} O atributo \id{vl_total_inscricao} pode parecer derivado dos preços, mas registra o valor contratado no momento da inscrição (RF27). Como os preços podem mudar depois, esse valor não pode ser obtido a partir das demais tabelas.
+\item \textbf{Edição da inscrição e pessoa do certificado.} A inscrição chega à edição pela categoria, e o certificado chega à pessoa e à edição pela inscrição. Nenhum desses dados é copiado.
+\end{itemize}
+
+\section{Novo banco de dados}\label{sec:novobanco}
+\subsection{Modelos conceitual e lógico}
+O novo esquema tem dezesseis tabelas e uma visão. Em relação ao primeiro marco, entraram as tabelas \id{historico_status_inscricao}, \id{pais}, \id{uf} e \id{cidade}, e as demais foram mantidas com as alterações de atributos descritas na Seção~\ref{sec:normalizacao}. A Tabela~\ref{tab:mudancas_modelo} descreve as mudanças no modelo conceitual (entidade-relacionamento) e como cada uma se traduz no modelo lógico (relacional). Entidades e relacionamentos que não aparecem na tabela continuam iguais aos do primeiro marco.
+
+{\small
+\begin{longtable}{@{}P{2.6cm}P{5.9cm}P{5.6cm}@{}}
+\caption{Mudanças nos modelos conceitual e lógico}\label{tab:mudancas_modelo}\\
+\toprule Elemento & Modelo conceitual & Modelo lógico \\
+\midrule\endfirsthead
+\toprule Elemento & Modelo conceitual & Modelo lógico \\
+\midrule\endhead
+\bottomrule\endfoot
+Situação da inscrição &
+Os atributos de situação deixam a entidade \textit{Inscrição}. Surge a entidade fraca \textit{Histórico de situação}, identificada pela inscrição e pelo instante da mudança, ligada a \textit{Inscrição} pelo relacionamento identificador \textit{registra} (1:N); cada inscrição tem ao menos uma ocorrência, a situação PENDENTE inicial. &
+Saem de \id{inscricao} as colunas \id{status_atual}, \id{status_anterior}, \id{dt_mudanca_status}, \id{dt_confirmacao}, \id{dt_cancelamento} e \id{dt_credenciamento}. Nova tabela \id{historico_status_inscricao}, com chave \id{(ce_inscricao, dt_status)}; a visão \id{vw_situacao_inscricao} reconstrói as colunas antigas. \\
+Localidade da edição &
+Os atributos cidade, UF e país deixam a entidade \textit{Edição}. Surgem as entidades \textit{País}, \textit{UF} e \textit{Cidade}, ligadas pelos relacionamentos \textit{possui} (País 1:N UF) e \textit{contém} (UF 1:N Cidade). \textit{Edição} relaciona-se com \textit{Cidade} por \textit{sediada em} (N:1), com participação opcional da edição, pois edições remotas não têm sede. &
+Saem de \id{edicao} as colunas \id{cidade_evento}, \id{uf_evento} e \id{pais_evento}, substituídas pela chave estrangeira opcional \id{ce_cidade}. Novas tabelas \id{pais}, \id{uf} (com \id{ce_pais}) e \id{cidade} (com \id{ce_uf}). \\
+Ano da edição &
+O atributo derivado \textit{ano} deixa de existir na entidade \textit{Edição}. &
+Sai a coluna \id{ano_edicao}; o ano é calculado a partir de \id{dt_inicio_evento}. \\
+Preço por categoria e faixa &
+O relacionamento N:M \textit{precifica} entre \textit{Categoria} e \textit{Faixa} passa a ser identificado pelo par categoria e faixa, sem ocorrências repetidas. &
+A tabela \id{preco_categoria_faixa} recebe a chave primária composta \id{(ce_categoria, ce_faixa)}. \\
+Chaves candidatas &
+Os identificadores alternativos passam a constar no modelo: sigla do evento, número da edição dentro do evento, nome da categoria dentro da edição, CPF, passaporte e e-mail da pessoa, transação externa do pagamento, caminho do documento e código de validação e via do certificado. &
+Treze restrições \id{UNIQUE}, listadas na Seção~\ref{sec:normalizacao}. \\
+Domínios &
+Os domínios dos atributos de situação, tipo, modalidade, valor e período passam a ser explícitos. &
+Vinte e sete restrições \id{CHECK} nomeadas (Tabela~\ref{tab:restricoes}). \\
+\end{longtable}
+}
+
+\subsection{Árvore de dependências}\label{sec:arvore}
+As dezesseis tabelas são ligadas por quinze chaves estrangeiras e formam uma árvore: entre duas tabelas quaisquer há um único caminho de referências, de modo que nenhum dado pode ser obtido por dois caminhos com resultados diferentes. É por isso que \id{pessoa} guarda o código ISO do país em \id{pais_pessoa}, validado por \id{ck_pessoa_pais}, sem chave estrangeira para \id{pais}: essa chave fecharia um ciclo com o caminho \id{edicao} $\rightarrow$ \id{cidade} $\rightarrow$ \id{uf} $\rightarrow$ \id{pais}.
+
+\subsection{Dicionário de dados}
+A Tabela~\ref{tab:dicionario} resume as tabelas do novo esquema. Todos os campos de texto têm tamanho definido, e os valores monetários usam \id{NUMERIC(10,2)}.
+
+{\small
+\begin{longtable}{@{}P{3.0cm}P{3.9cm}P{7.2cm}@{}}
+\caption{Resumo do dicionário de dados}\label{tab:dicionario}\\
+\toprule Tabela & Chave primária & Demais atributos e tipos \\
+\midrule\endfirsthead
+\toprule Tabela & Chave primária & Demais atributos e tipos \\
+\midrule\endhead
+\bottomrule\endfoot
+\id{pais} & \id{cp_sg_pais}: char(2) & \id{nm_pais}: varchar(100). \\
+\id{uf} & \id{cp_id_uf}: integer & \id{sg_uf}: char(2); \id{nm_uf}: varchar(60); \id{ce_pais}: char(2). \\
+\id{cidade} & \id{cp_id_cidade}: bigint & \id{nm_cidade}: varchar(100); \id{ce_uf}: integer. \\
+\id{evento} & \id{cp_id_evento}: bigint & \id{sg_evento}: varchar(20); \id{nm_evento}: varchar(200); \id{ds_evento}: varchar(1000); \id{tp_evento}: varchar(20). \\
+\id{edicao} & \id{cp_id_edicao}: bigint & \id{ce_evento}: bigint; \id{nr_edicao}: integer opcional; \id{dt_inicio_evento}, \id{dt_fim_evento}: date; \id{dt_inicio_inscricao}, \id{dt_fim_inscricao}: timestamp; \id{modalidade_evento}: varchar(10); \id{ce_cidade}: bigint opcional. \\
+\id{categoria_inscricao} & \id{cp_id_categoria}: bigint & \id{ce_edicao}: bigint; \id{nm_categoria}: varchar(100); \id{ds_categoria}: varchar(500); \id{ind_exige_comprovacao}: boolean. \\
+\id{faixa_inscricao} & \id{cp_id_faixa}: bigint & \id{nm_faixa}: varchar(60); \id{dt_inicio_faixa}, \id{dt_fim_faixa}: timestamp. \\
+\id{preco_categoria_faixa} & \id{(ce_categoria, ce_faixa)}: bigint & \id{vl_preco_associado}, \id{vl_preco_nao_associado}: numeric(10,2). \\
+\id{pessoa} & \id{cp_id_pessoa}: bigint, identidade & \id{nm_pessoa}: varchar(200); \id{cpf_pessoa}: char(11) opcional; \id{passaporte_pessoa}: varchar(30) opcional; \id{email_pessoa}: varchar(254); \id{dt_nascimento}: date opcional; \id{pais_pessoa}: char(2). \\
+\id{associacao} & \id{cp_matricula_sbtc}: bigint & \id{ce_pessoa}: bigint; \id{dt_inicio_associacao}, \id{dt_fim_associacao}: timestamp; \id{status_associacao}: varchar(10). \\
+\id{inscricao} & \id{cp_id_inscricao}: bigint & \id{ce_pessoa}, \id{ce_categoria}: bigint; \id{dt_inscricao}: timestamp; \id{vl_total_inscricao}: numeric(10,2). \\
+\id{historico_status_inscricao} & \id{(ce_inscricao, dt_status)} & \id{status_inscricao}: varchar(12). \\
+\id{pagamento} & \id{cp_id_pagamento}: bigint & \id{ce_inscricao}: bigint; \id{tp_pagamento}: varchar(20); \id{vl_pagamento}: numeric(10,2); \id{dt_criacao}: timestamp; \id{dt_confirmacao}: timestamp opcional; \id{status_pagamento}: varchar(10); \id{cd_transacao_externa}: varchar(100) opcional. \\
+\id{documento} & \id{cp_id_documento}: bigint & \id{ce_inscricao}: bigint; \id{tp_documento}: varchar(25); \id{dt_envio}: timestamp; \id{status_documento}: varchar(10); \id{dt_analise}: timestamp opcional; \id{ds_caminho_arquivo}: varchar(500). \\
+\id{certificado} & \id{cp_id_certificado}: bigint & \id{ce_inscricao}: bigint; \id{tp_certificado}: varchar(15); \id{dt_emissao}: timestamp; \id{cd_validacao}: varchar(64); \id{nr_via}: integer. \\
+\id{reembolso} & \id{cp_id_reembolso}: bigint & \id{ce_inscricao}: bigint; \id{dt_solicitacao}: timestamp; \id{vl_reembolso}: numeric(10,2); \id{status_reembolso}: varchar(10). \\
+\end{longtable}
+}
+
+\subsection{Restrições de integridade}
+A Tabela~\ref{tab:restricoes} mostra as restrições de domínio e de unicidade, com as regras e os requisitos que cada uma garante. As chaves estrangeiras seguem o padrão de nomes \id{fk_<tabela>_<tabela_referenciada>}.
+
+{\small
+\begin{longtable}{@{}P{3.3cm}P{5.5cm}P{5.3cm}@{}}
+\caption{Restrições de domínio e de unicidade e as regras que garantem}\label{tab:restricoes}\\
+\toprule Tabela & Restrições & Regra garantida \\
+\midrule\endfirsthead
+\toprule Tabela & Restrições & Regra garantida \\
+\midrule\endhead
+\bottomrule\endfoot
+\id{evento} & \id{uq_evento_sigla}; \id{ck_evento_tipo} & Sigla única; tipos previstos no caso (RF1). \\
+\id{edicao} & \id{uq_edicao_evento_numero}; \id{ck_edicao_modalidade}; \id{ck_edicao_local}; \id{ck_edicao_periodo}; \id{ck_edicao_periodo_inscricao} & Número único por evento; modalidade presencial, remota ou híbrida; cidade obrigatória fora do modo remoto; períodos coerentes (RF1, RF28). \\
+\id{categoria_inscricao} & \id{uq_categoria_edicao_nome} & Categorias próprias de cada edição, sem nome repetido na mesma edição (RF5). \\
+\id{faixa_inscricao} & \id{ck_faixa_periodo} & Período com início incluído e fim excluído e fim posterior ao início (RF6). \\
+\id{preco_categoria_faixa} & \id{pk_preco_categoria_faixa}; \id{ck_preco_valores} & Um único par de preços por categoria e faixa; valores não negativos (RF6). \\
+\id{pessoa} & \id{uq_pessoa_cpf}; \id{uq_pessoa_passaporte}; \id{uq_pessoa_email}; \id{ck_pessoa_documento}; \id{ck_pessoa_cpf}; \id{ck_pessoa_pais} & Cadastro único; CPF ou passaporte obrigatório; CPF com 11 dígitos; país em código ISO (RF3). \\
+\id{associacao} & \id{ck_associacao_status}; \id{ck_associacao_periodo} & Situações ATIVA, INATIVA e SUSPENSA; início anterior ao fim (RF4). \\
+\id{inscricao} & \id{ck_inscricao_valor} & Valor contratado não negativo; valor zero dispensa pagamento (RF12). \\
+\id{historico_status_inscricao} & \id{pk_historico_status_inscricao}; \id{ck_historico_status} & Uma situação por instante; situações PENDENTE, CONFIRMADA, CANCELADA e CREDENCIADA (RF9). \\
+\id{pagamento} & \id{uq_pagamento_transacao}; \id{ck_pagamento_tipo}; \id{ck_pagamento_status}; \id{ck_pagamento_confirmacao}; \id{ck_pagamento_datas}; \id{ck_pagamento_valor} & Transação externa única; formas previstas, incluindo faturamento e nota de empenho; confirmação registrada apenas para pagamentos aprovados ou estornados e não anterior à criação; valor positivo (RF13, RF14). \\
+\id{documento} & \id{uq_documento_caminho}; \id{ck_documento_tipo}; \id{ck_documento_status}; \id{ck_documento_analise}; \id{ck_documento_datas} & Situações PENDENTE, APROVADO e REJEITADO; data de análise ausente apenas enquanto pendente e não anterior ao envio (RF8). \\
+\id{certificado} & \id{uq_certificado_validacao}; \id{uq_certificado_via}; \id{ck_certificado_tipo}; \id{ck_certificado_via} & Código de validação único; uma via original por inscrição e tipo, com reemissões numeradas; tipo PARTICIPACAO, pois apresentação e organização dependem de requisitos excluídos (RF22). \\
+\id{reembolso} & \id{ck_reembolso_status}; \id{ck_reembolso_valor} & Situações do pedido; valor positivo (RF15). \\
+\end{longtable}
+}
+
+Algumas regras envolvem mais de uma tabela e não podem ser expressas com \id{CHECK}, \id{UNIQUE} ou chaves estrangeiras. É o caso do preço, que deve vir da faixa vigente na data da inscrição; do pagamento, que depende de documento aprovado quando a categoria exige comprovação; do credenciamento, que ocorre durante o evento; e do certificado, que só é emitido depois do encerramento da edição. Para impô-las no banco, seriam necessários gatilhos com funções em PL/pgSQL, um recurso específico do PostgreSQL. A equipe preferiu manter o SQL portável: essas regras são respeitadas pelos dados gerados e devem ser garantidas pela aplicação.
+
+\section{Implantação e população}\label{sec:implantacao}
+\subsection{Portabilidade do script}\label{sec:portabilidade}
+O novo script segue o documento de recursos não permitidos da disciplina. A Tabela~\ref{tab:portabilidade} mostra cada recurso do script anterior e a alternativa padronizada que o substituiu.
+
+{\small
+\begin{longtable}{@{}P{5.2cm}P{8.9cm}@{}}
+\caption{Recursos substituídos no script}\label{tab:portabilidade}\\
+\toprule Recurso anterior & Alternativa adotada \\
+\midrule\endfirsthead
+\toprule Recurso anterior & Alternativa adotada \\
+\midrule\endhead
+\bottomrule\endfoot
+\id{TEXT} e \id{VARCHAR} sem tamanho & \id{VARCHAR(n)} com tamanho definido. \\
+\id{NUMERIC} sem precisão & \id{NUMERIC(10,2)}. \\
+Bloco \id{DO} em PL/pgSQL com \id{FOR ... LOOP} & \id{INSERT ... SELECT} sobre a tabela auxiliar \id{numero_aux}, gerada pelo produto cartesiano de dígitos. \\
+Arrays \id{TEXT[]} e \id{array_length()} & Tabelas auxiliares e listas \id{VALUES} usadas como tabelas derivadas. \\
+\id{INSERT ... ON CONFLICT DO NOTHING} & Chaves geradas sem colisão, dispensando o tratamento de conflitos. \\
+\id{RETURNING ... INTO} & Junção com \id{pessoa} pelo e-mail, que é chave candidata. \\
+\id{NOW()} e literais como \id{'20 years'} & Datas fixas com \id{DATE}, \id{TIMESTAMP} e \id{INTERVAL '1' DAY}. \\
+Operador \id{::} & \id{CAST(x AS tipo)}. \\
+Operador \id{\%} & Função \id{MOD(a, b)}. \\
+\id{MD5()} & Código de validação composto a partir do identificador e da via. \\
+\end{longtable}
+}
+
+O arquivo \id{marco2.sql} usa apenas SQL padrão, além do comando \id{CREATE INDEX}, que o documento de recursos admite, e não tem comandos do psql. Por isso, pode ser executado inteiro na Query Tool do pgAdmin, como no primeiro marco. Os comandos \id{EXPLAIN ANALYZE}, \id{VACUUM} e \id{ANALYZE}, necessários para a análise de desempenho, ficaram nos scripts de medição da pasta \id{medicao} (Seção~\ref{sec:metodologia}).
+
+\subsection{Geração dos dados}
+Os dados sintéticos usam datas fixas e respeitam as regras do recorte. Cada um dos 50 eventos tem uma edição por ano, de 2023 a 2026, todas já encerradas. As edições duram de um a cinco dias. O período de inscrição de cada uma tem de 75 a 120 dias, termina de zero a dez dias antes do início do evento e é dividido em três faixas: primeiro lote, segundo lote e inscrição tardia. Cada inscrição é feita dentro do período da edição e custa o valor da faixa vigente na data, com preço de associado quando a pessoa tem assinatura ATIVA naquele momento. O desconto de associado varia de 25\% a 40\%, conforme a categoria.
+
+Essas variações evitam que os dados sugiram dependências funcionais que não existem no minimundo. Em uma versão anterior da carga, o preço de associado era sempre 70\% do preço de não associado, e as datas de fim do evento e do período de inscrição ficavam sempre à mesma distância da data de início. Com isso, esses atributos pareciam derivados de outros da mesma tabela, o que contradiria a análise da Seção~\ref{sec:normalizacao}.
+
+Uma tabela auxiliar atribui a cada inscrição um cenário (concluída, confirmada, aguardando pagamento, aguardando validação, cancelada antes ou depois do pagamento e paga após estorno) e os instantes em que cada fato acontece. O cenário é sorteado combinando o número da inscrição com o bloco de 300 inscrições a que ela pertence. Como a categoria é escolhida pelo resto da divisão por 300, essa combinação evita que todas as inscrições de uma categoria caiam no mesmo cenário. A partir do cenário são gerados os documentos, as tentativas de pagamento, o histórico, os certificados e os reembolsos, de modo que:
+
+\begin{itemize}
+\item pagamentos só são criados depois da aprovação do documento, quando a categoria exige comprovação;
+\item inscrições de valor zero não geram pagamento;
+\item documentos rejeitados permanecem registrados, e parte deles é seguida de um novo envio aprovado;
+\item o credenciamento ocorre durante o evento, após a confirmação;
+\item certificados são emitidos após o encerramento da edição, com segundas vias para parte das inscrições;
+\item reembolsos são solicitados somente após o cancelamento de inscrições pagas.
+\end{itemize}
+
+A Tabela~\ref{tab:volume} mostra o número de registros de cada tabela. As tabelas \id{pessoa}, \id{inscricao}, \id{pagamento} e \id{historico_status_inscricao} têm cinco mil registros ou mais.
+
+{\small
+\begin{longtable}{@{}P{6cm}P{2.5cm}@{}}
+\caption{Volume de registros por tabela}\label{tab:volume}\\
+\toprule Tabela & Registros \\
+\midrule\endfirsthead
+\toprule Tabela & Registros \\
+\midrule\endhead
+\bottomrule\endfoot
+\id{pais} & 1 \\
+\id{uf} & 10 \\
+\id{cidade} & 10 \\
+\id{evento} & 50 \\
+\id{edicao} & 200 \\
+\id{categoria_inscricao} & 300 \\
+\id{faixa_inscricao} & 600 \\
+\id{preco_categoria_faixa} & 900 \\
+\id{pessoa} & 5.000 \\
+\id{associacao} & 1.541 \\
+\id{inscricao} & 5.000 \\
+\id{historico_status_inscricao} & 12.375 \\
+\id{pagamento} & 5.520 \\
+\id{documento} & 3.123 \\
+\id{certificado} & 2.881 \\
+\id{reembolso} & 460 \\
+\end{longtable}
+}
+
+\subsection{Exploração dos metadados}\label{sec:metadados}
+No final do script, os metadados são explorados pelo \id{INFORMATION_SCHEMA}, que faz parte do padrão SQL. As consultas listam as tabelas e visões do esquema (\id{TABLES}); as colunas, com tipo, tamanho e se aceitam valor nulo (\id{COLUMNS}); as restrições declaradas (\id{TABLE_CONSTRAINTS}); a condição de cada \id{CHECK} (\id{CHECK_CONSTRAINTS}); e as chaves estrangeiras, com a coluna e a tabela referenciadas (\id{REFERENTIAL_CONSTRAINTS} e \id{KEY_COLUMN_USAGE}). O filtro usa \id{CURRENT_SCHEMA}, para não depender do nome do esquema. Como o \id{INFORMATION_SCHEMA} não descreve índices e o catálogo \id{pg_*} é vedado pelo documento de recursos, os índices são documentados na Seção~\ref{sec:indexacao}.
+
+A Tabela~\ref{tab:metadados} resume o que essas consultas retornam no banco criado pelo script. Os números conferem com o modelo da Seção~\ref{sec:novobanco}: dezesseis tabelas e uma visão, uma chave primária por tabela, as quinze chaves estrangeiras da árvore de dependências e as 27 restrições \id{CHECK} da Tabela~\ref{tab:restricoes}. As treze restrições \id{UNIQUE} são as chaves candidatas declaradas na normalização.
+
+{\small
+\begin{longtable}{@{}P{5.5cm}P{4.5cm}P{2.2cm}@{}}
+\caption{Resumo da exploração dos metadados pelo \textit{INFORMATION\_SCHEMA}}\label{tab:metadados}\\
+\toprule Objeto & Visão consultada & Quantidade \\
+\midrule\endfirsthead
+\toprule Objeto & Visão consultada & Quantidade \\
+\midrule\endhead
+\bottomrule\endfoot
+Tabelas & \id{TABLES} & 16 \\
+Visões & \id{TABLES} & 1 \\
+Colunas das tabelas & \id{COLUMNS} & 82 \\
+Chaves primárias & \id{TABLE_CONSTRAINTS} & 16 \\
+Chaves estrangeiras & \id{REFERENTIAL_CONSTRAINTS} & 15 \\
+Restrições \id{UNIQUE} & \id{TABLE_CONSTRAINTS} & 13 \\
+Restrições \id{CHECK} nomeadas & \id{CHECK_CONSTRAINTS} & 27 \\
+\end{longtable}
+}
+
+\section{Consultas}\label{sec:consultas}
+A equipe formulou cinquenta consultas sobre o novo banco: trinta intermediárias (Q01--Q10 e Q21--Q40) e vinte avançadas (Q11--Q20 e Q41--Q50). Todas estão na seção de consultas de \id{marco2.sql}, cada uma precedida de comentários com seu número, seu tipo, os requisitos associados e uma descrição do que ela retorna, e todas foram executadas no banco criado pelo próprio arquivo. As vinte primeiras foram as escolhidas para o estudo de otimização (Seção~\ref{sec:indexacao}) e, por isso, aparecem antes das demais.
+
+A classificação segue as regras 7 e 8 do enunciado. Toda consulta envolve pelo menos três tabelas. As intermediárias usam pelo menos dois dos recursos JOIN, GROUP BY, WINDOW e COUNT, e as avançadas, pelo menos três dos recursos subconsulta, JOIN, GROUP BY, WINDOW e COUNT. Na contagem de tabelas, entram apenas tabelas distintas do esquema, sem a visão. Tanto as tabelas derivadas na cláusula \id{FROM} quanto as subconsultas em \id{SELECT}, \id{WHERE} ou \id{HAVING} contam como subconsulta.
+
+A Tabela~\ref{tab:todas_consultas} associa cada consulta aos requisitos que ela atende (regra 9) e justifica essa associação. Todos os requisitos mantidos no recorte (RF1, RF3 a RF6, RF8, RF9, RF12 a RF15, RF20, RF22, RF26 a RF28 e RF30) são atendidos por pelo menos uma consulta. Do RF26, estão cobertos os relatórios (i) a (v), (ix), (x), (xi), sem a instituição, e (xii); os demais dependem de requisitos que ficaram fora do recorte. Na coluna de tipo, I indica consulta intermediária e A, avançada. Na coluna de recursos, as letras indicam subconsulta (S), JOIN (J), GROUP BY (G), função de janela (W) e COUNT (C).
+
+{\small\setlength{\tabcolsep}{3.5pt}
+\begin{longtable}{@{}P{0.9cm}P{0.7cm}P{0.7cm}P{1.9cm}P{2.0cm}P{7.3cm}@{}}
+\caption{Consultas formuladas, complexidade, requisitos e justificativa}\label{tab:todas_consultas}\\
+\toprule Cons. & Tipo & Tab. & Recursos & Requisitos & Justificativa \\
+\midrule\endfirsthead
+\toprule Cons. & Tipo & Tab. & Recursos & Requisitos & Justificativa \\
+\midrule\endhead
+\bottomrule\endfoot
+Q01 & I & 3 & J, G, C & RF13 & Soma apenas os pagamentos aprovados de uma inscrição e os compara ao valor contratado, distinguindo a tentativa de pagamento da quitação, como exige o RF13. \\
+Q02 & I & 5 & J, W, C & RF3 & Localiza a pessoa pelo e-mail, chave candidata do cadastro único, e lista todas as suas inscrições, o que só é possível porque o cadastro é reutilizado entre eventos. \\
+Q03 & I & 4 & J, W & RF8 & Numera os envios de documento de uma inscrição, mostrando que uma rejeição não apaga o envio anterior. \\
+Q04 & I & 5 & J, G, C & RF8, RF26~(xii) & Produz o relatório de documentos pendentes de análise, agrupado por evento e categoria. \\
+Q05 & I & 3 & J, G, C & RF26~(i) & Conta inscritos por edição e categoria, relatório pedido no item (i), sem a instituição, que foi excluída. \\
+Q06 & I & 3 & J, G, C & RF14, RF26~(v) & Soma a receita aprovada de uma edição por forma de pagamento. \\
+Q07 & I & 4 & J, G, C & RF13, RF14 & Agrupa as tentativas por situação e forma, evidenciando pagamentos pendentes, recusados e estornados. \\
+Q08 & I & 4 & J, G, C & RF22 & Conta certificados e segundas vias, distinguidas pelo número da via. \\
+Q09 & I & 4 & J, G, C & RF15 & Acompanha os pedidos de reembolso por edição e situação. \\
+Q10 & I & 3 & J, W & RF9 & Reconstrói a sequência de situações de uma inscrição a partir do histórico, com a situação anterior obtida por \id{LAG}. \\
+Q11 & A & 3 & S, J, G, C, W & RF26~(ii) & Calcula a evolução diária e acumulada das inscrições de uma edição ao longo do período de vendas. \\
+Q12 & A & 3 & S, J, G, C & RF20, RF26~(x) & Conta credenciados por dia, a partir do instante de credenciamento registrado no histórico. \\
+Q13 & A & 4 & S, J, C & RF4, RF6 & Determina o preço de uma categoria em uma data, escolhendo o valor de associado apenas se há assinatura ATIVA vigente nessa data. \\
+Q14 & A & 3 & S, J, G, C, W & RF9, RF26~(iii) & Obtém a situação atual de cada inscrição (último registro do histórico) e calcula quantidade e percentual por situação. \\
+Q15 & A & 4 & S, J, C & RF13 & Lista, para todas as inscrições de uma edição, as tentativas e o valor efetivamente pago. \\
+Q16 & A & 4 & S, J, C & RF8 & Identifica inscrições de categorias que exigem comprovação e ainda não têm documento aprovado, condição que bloqueia o pagamento. \\
+Q17 & A & 4 & S, J, G, C & RF22, RF26~(ix) & Separa inscrições aptas e não aptas a certificado pelo credenciamento e indica quais já o receberam. \\
+Q18 & A & 3 & S, J, G, C & RF4, RF27 & Verifica, por categoria, quantas inscrições foram feitas com assinatura ATIVA na data da inscrição, condição que fixou o valor contratado. \\
+Q19 & A & 4 & S, J, G, C & RF6 & Associa cada inscrição à faixa vigente em sua data e calcula a distribuição por categoria e faixa. \\
+Q20 & A & 5 & S, J, G, C & RF13, RF15, RF26~(iv) & Calcula a receita bruta (pagamentos aprovados) e a líquida (descontados os reembolsos pagos) por edição. \\
+Q21 & I & 4 & J, G, C & RF1, RF26~(i) & Conta edições e inscrições por evento, distinguindo a identidade permanente do evento de suas realizações. \\
+Q22 & I & 3 & J, G, C & RF1, RF26~(xi) & Distribui as edições presenciais e híbridas por UF e modalidade, usando a hierarquia de localidade criada na normalização. \\
+Q23 & I & 5 & J, G, C & RF26~(i), (xi) & Totaliza edições sediadas, inscritos e valor contratado por cidade-sede. \\
+Q24 & I & 3 & J, G, C & RF5, RF6 & Mostra, para cada categoria de uma edição, a exigência de comprovação, o número de faixas precificadas e a variação do preço. \\
+Q25 & I & 3 & J, W & RF4, RF6 & Apresenta a tabela de preços de uma edição por faixa, com o desconto de associado e a posição de cada categoria na faixa. \\
+Q26 & I & 4 & J, G, C & RF3, RF26~(xi) & Distribui os inscritos de um evento por país de origem e categoria, a partir do cadastro único de pessoas. \\
+Q27 & I & 4 & J, G, C & RF4 & Conta os inscritos de cada edição de um evento que possuem associação, por situação da associação. \\
+Q28 & I & 4 & J, W & RF4, RF6, RF27 & Compara o valor contratado ao preço de não associado da faixa vigente e calcula o desconto médio por categoria, mostrando que o valor histórico foi preservado. \\
+Q29 & I & 4 & J, G, C & RF8, RF26~(xii) & Conta os documentos de um evento por tipo e situação, incluindo os pendentes de análise. \\
+Q30 & I & 4 & J, G, C & RF8 & Mede o prazo médio e o máximo, em horas, entre o envio e a análise dos documentos de cada edição. \\
+Q31 & I & 4 & J, W, C & RF3, RF8, RF30 & Lista ao participante, identificado pelo e-mail, apenas os seus próprios documentos, numerados por inscrição. \\
+Q32 & I & 4 & J, G, C & RF13, RF14 & Compara tentativas e aprovações de pagamento por forma e ano das edições. \\
+Q33 & I & 4 & J, G, C & RF13 & Lista as inscrições de uma edição com mais de uma tentativa de pagamento, registradas separadamente. \\
+Q34 & I & 4 & J, G, C & RF14, RF26~(v) & Calcula a receita aprovada por categoria e forma de pagamento, exatamente o relatório do item (v). \\
+Q35 & I & 5 & J, G, C & RF15 & Totaliza por evento os reembolsos executados (situação PAGO) e o percentual devolvido do valor contratado. \\
+Q36 & I & 4 & J, G, C & RF9, RF15 & Conta os cancelamentos de cada edição e o prazo entre inscrição e cancelamento, obtido do histórico. \\
+Q37 & I & 4 & J, G, C & RF20, RF26~(x) & Distribui os credenciamentos de um evento por hora do dia, a partir do instante registrado. \\
+Q38 & I & 6 & J, W, C & RF22, RF30 & Lista os certificados de um participante, com código de validação, via e número de vias emitidas. \\
+Q39 & I & 3 & J, G, C, W & RF26~(ii) & Calcula a evolução mensal e acumulada das inscrições de cada edição de um evento. \\
+Q40 & I & 5 & J, G, C, W & RF13, RF26~(iv) & Ordena as edições de um ano pela receita aprovada. \\
+Q41 & A & 5 & S, J, G, C, W & RF9, RF12, RF13, RF26~(iii) & Classifica cada inscrição como paga, pendente ou cancelada (as de valor zero contam como pagas) e calcula quantidade e percentual por edição. \\
+Q42 & A & 7 & S, J, G, C & RF8, RF13, RF22, RF26~(ix) & Verifica, entre os credenciados de edições encerradas, quem cumpre as condições documentais e financeiras do certificado e quem já o recebeu. \\
+Q43 & A & 6 & S, J, G, C & RF4, RF6, RF27, RF28 & Recalcula o preço aplicável de cada inscrição (faixa vigente e associação na data) e conta divergências em relação ao valor contratado; o resultado esperado é zero. \\
+Q44 & A & 6 & S, J, G, C & RF8, RF13, RF28 & Confere a regra entre tabelas segundo a qual o pagamento aprovado de categoria com comprovação exige documento aprovado antes dele; o resultado esperado é zero. \\
+Q45 & A & 4 & S, J, G, W & RF13, RF26~(v) & Seleciona as categorias cuja receita aprovada supera a média das categorias da mesma edição. \\
+Q46 & A & 4 & S, J, G, C & RF9, RF13 & Mede, por categoria, quantas inscrições foram confirmadas e o prazo entre a inscrição e a confirmação. \\
+Q47 & A & 5 & S, J, G, C & RF13, RF15 & Compara o valor de cada pedido de reembolso ao valor efetivamente pago, por edição e situação do pedido. \\
+Q48 & A & 5 & S, J, G, C, W & RF4, RF26~(i) & Classifica os eventos pelo número de inscrições feitas com assinatura ATIVA vigente e mostra seu percentual sobre o total. \\
+Q49 & A & 4 & S, J, G & RF9, RF20, RF26~(x) & Calcula a taxa de comparecimento (credenciadas sobre confirmadas e não canceladas) por edição. \\
+Q50 & A & 6 & S, J, G, C, W & RF3, RF26~(xi) & Distribui os participantes não cancelados por UF da sede e categoria, com o percentual de cada categoria na UF. \\
+\end{longtable}
+}
+
+\section{Indexação}\label{sec:indexacao}
+\subsection{Estratégia}
+O PostgreSQL cria automaticamente um índice para cada chave primária e cada restrição \id{UNIQUE}, mas não para as chaves estrangeiras. Por isso, a indexação partiu de duas perguntas: quais chaves estrangeiras e filtros as operações do recorte usam, e quais deles ainda não contam com um índice. Para respondê-las, foram escolhidas, entre as cinquenta consultas da Seção~\ref{sec:consultas}, as vinte consultas Q01 a Q20, dez intermediárias e dez avançadas. A escolha seguiu o critério de associação a requisitos nucleares do sistema: cada uma delas corresponde a uma operação do recorte (situação financeira, documentação, credenciamento, certificação, reembolso e preço aplicável) ou a um relatório gerencial do RF26. Juntas, elas passam por todas as chaves estrangeiras usadas no fluxo da inscrição. As demais consultas repetem esses caminhos de acesso, como Q34, que segue o mesmo caminho de Q06, ou servem para verificar a integridade dos dados, como Q43 e Q44. Com essas vinte consultas, foram montados três planos de indexação com estratégias diferentes (Seção~\ref{sec:planos}), comparados entre si e com o banco sem índices. O comando \id{CREATE INDEX} é uma das exceções admitidas pelo documento de recursos não permitidos.
+
+A Tabela~\ref{tab:consultas} descreve a complexidade das consultas selecionadas, com a mesma notação da Tabela~\ref{tab:todas_consultas}.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}P{1.45cm}P{2.15cm}P{1.15cm}P{1.55cm}P{1.95cm}P{5.25cm}@{}}
+\caption{Consultas selecionadas para o estudo de indexação e sua complexidade}\label{tab:consultas}\\
+\toprule Consulta & Tipo & Tabelas & Recursos & Requisitos & Descrição \\
+\midrule\endfirsthead
+\toprule Consulta & Tipo & Tabelas & Recursos & Requisitos & Descrição \\
+\midrule\endhead
+\bottomrule\endfoot
+Q01 & Intermediária & 3 & J, G, C & RF13 & Situação financeira de uma inscrição: participante, valor contratado, número e soma dos pagamentos aprovados. \\
+Q02 & Intermediária & 5 & J, C, W & RF3 & Inscrições de um participante, localizado pelo e-mail, com evento, edição, categoria e total de inscrições. \\
+Q03 & Intermediária & 4 & J, W & RF8 & Envios de documento de uma inscrição, numerados em ordem de envio, com participante e categoria. \\
+Q04 & Intermediária & 5 & J, G, C & RF8, RF26~(xii) & Documentos pendentes de análise por evento e categoria, com o envio mais antigo. \\
+Q05 & Intermediária & 3 & J, G, C & RF26~(i) & Número de inscritos por edição e categoria de um evento. \\
+Q06 & Intermediária & 3 & J, G, C & RF14, RF26~(v) & Receita aprovada de uma edição por forma de pagamento. \\
+Q07 & Intermediária & 4 & J, G, C & RF13, RF14 & Tentativas de pagamento de um evento por situação e forma de pagamento. \\
+Q08 & Intermediária & 4 & J, G, C & RF22 & Certificados emitidos e segundas vias por edição de um evento. \\
+Q09 & Intermediária & 4 & J, G, C & RF15 & Pedidos de reembolso por edição e situação de um evento. \\
+Q10 & Intermediária & 3 & J, W & RF9 & Histórico de situações de uma inscrição, com a situação anterior (consulta de controle). \\
+Q11 & Avançada & 3 & S, J, G, C, W & RF26~(ii) & Evolução diária e acumulada das inscrições de uma edição. \\
+Q12 & Avançada & 3 & S, J, G, C & RF20, RF26~(x) & Participantes credenciados por dia em uma edição. \\
+Q13 & Avançada & 4 & S, J, C & RF4, RF6 & Preço aplicável a uma pessoa em uma categoria e data, conforme a existência de assinatura ATIVA vigente. \\
+Q14 & Avançada & 3 & S, J, G, C, W & RF9, RF26~(iii) & Quantidade e percentual de inscrições de uma edição por situação atual. \\
+Q15 & Avançada & 4 & S, J, C & RF13 & Situação financeira de todas as inscrições de uma edição: tentativas e valor pago. \\
+Q16 & Avançada & 4 & S, J, C & RF8 & Inscrições de uma edição que exigem comprovação e ainda não têm documento aprovado. \\
+Q17 & Avançada & 4 & S, J, G, C & RF22, RF26~(ix) & Inscrições aptas e não aptas a certificado em uma edição, com ou sem certificado emitido. \\
+Q18 & Avançada & 3 & S, J, G, C & RF4, RF27 & Inscrições de uma edição feitas com assinatura ATIVA vigente, por categoria. \\
+Q19 & Avançada & 4 & S, J, G, C & RF6 & Inscrições de uma edição por categoria e faixa de preço, com percentual sobre o total. \\
+Q20 & Avançada & 5 & S, J, G, C & RF13, RF15, RF26~(iv) & Receita bruta e líquida (descontados os reembolsos pagos) por edição de um evento. \\
+\end{longtable}
+}
+
+\subsection{Planos de indexação}\label{sec:planos}
+Os três planos usam índices B-tree, o tipo padrão do PostgreSQL, adequado a buscas por igualdade e por intervalo e a ordenações. Todos partem do mesmo \textit{baseline}: o banco só com os índices criados automaticamente para as chaves primárias e as restrições \id{UNIQUE}. Nenhum plano indexa \id{historico_status_inscricao}, cuja chave primária já começa pela chave estrangeira \id{ce_inscricao}. Assim, a consulta Q10, que acessa o histórico apenas por essa chave, serve de controle: seu tempo não deve mudar em nenhum dos planos.
+
+\noindent\textbf{Plano 1: chaves estrangeiras.} Segue a regra prática de indexar toda chave estrangeira: cria um índice de uma coluna para cada uma das oito chaves estrangeiras que ainda não tinham índice (Tabela~\ref{tab:fks}). O plano não leva em conta os filtros e as ordenações das consultas e serve para medir quanto do ganho vem só de indexar as junções.
+
+\noindent\textbf{Plano 2: índices compostos.} Parte das mesmas junções e acrescenta, como segunda coluna, o atributo que as consultas usam para filtrar ou ordenar: a situação do pagamento, a data de envio do documento, a data da inscrição e o início da associação. Inclui ainda um índice que começa pela situação do documento, para atender à fila de documentos pendentes da Q04. As chaves estrangeiras \id{edicao.ce_cidade} e \id{preco_categoria_faixa.ce_faixa} ficam de fora: nenhuma consulta filtra por elas, e as tabelas que elas referenciam quase nunca têm linhas excluídas, que é a operação em que um índice nessas colunas evitaria percorrer a tabela inteira.
+
+\noindent\textbf{Plano 3: índices de cobertura.} Amplia cada índice do Plano 2 com as demais colunas que as consultas leem da tabela. Quando todas as colunas necessárias estão no índice, o PostgreSQL pode responder sem visitar as linhas da tabela, em uma varredura somente no índice (\textit{Index Only Scan}). O índice de pagamento, por exemplo, passa a conter também a forma e o valor do pagamento, que Q06, Q07, Q15 e Q20 somam e agrupam. Em contrapartida, os índices ficam maiores e precisam ser atualizados sempre que alguma dessas colunas muda.
+
+A Tabela~\ref{tab:planos} lista os índices de cada plano e, segundo o \id{EXPLAIN} de cada cenário, as consultas cujo plano de execução usa cada um deles. A Tabela~\ref{tab:fks} mostra quais chaves estrangeiras cada plano indexa.
+
+{\small\setlength{\tabcolsep}{3pt}\renewcommand{\id}[1]{{\footnotesize\nolinkurl{#1}}}
+\begin{longtable}{@{}P{5.6cm}P{6.1cm}P{2.6cm}@{}}
+\caption{Índices de cada plano e consultas que os utilizam}\label{tab:planos}\\
+\toprule Índice & Colunas & Consultas \\
+\midrule\endfirsthead
+\toprule Índice & Colunas & Consultas \\
+\midrule\endhead
+\bottomrule\endfoot
+\multicolumn{3}{@{}l}{\textbf{Plano 1: chaves estrangeiras}} \\
+\id{idx_p1_inscricao_pessoa} & \id{inscricao(ce_pessoa)} & Q02 \\
+\id{idx_p1_inscricao_categoria} & \id{inscricao(ce_categoria)} & Q05--Q09, Q11, Q12, Q14--Q20 \\
+\id{idx_p1_pagamento_inscricao} & \id{pagamento(ce_inscricao)} & Q01, Q06, Q07, Q15, Q20 \\
+\id{idx_p1_documento_inscricao} & \id{documento(ce_inscricao)} & Q03, Q16 \\
+\id{idx_p1_associacao_pessoa} & \id{associacao(ce_pessoa)} & Q13, Q18 \\
+\id{idx_p1_reembolso_inscricao} & \id{reembolso(ce_inscricao)} & Q20 \\
+\id{idx_p1_edicao_cidade} & \id{edicao(ce_cidade)} & Nenhuma \\
+\id{idx_p1_preco_faixa} & \id{preco_categoria_faixa(ce_faixa)} & Nenhuma \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Plano 2: índices compostos}} \\
+\id{idx_p2_inscricao_pessoa} & \id{inscricao(ce_pessoa)} & Q02 \\
+\id{idx_p2_inscricao_categoria_data} & \id{inscricao(ce_categoria, dt_inscricao)} & Q05--Q09, Q11, Q12, Q14--Q20 \\
+\id{idx_p2_pagamento_inscricao_status} & \id{pagamento(ce_inscricao, status_pagamento)} & Q01, Q06, Q07, Q15, Q20 \\
+\id{idx_p2_documento_inscricao_envio} & \id{documento(ce_inscricao, dt_envio)} & Q03, Q16 \\
+\id{idx_p2_documento_status_envio} & \id{documento(status_documento, dt_envio)} & Q04 \\
+\id{idx_p2_associacao_pessoa_inicio} & \id{associacao(ce_pessoa, dt_inicio_associacao)} & Q13, Q18 \\
+\id{idx_p2_reembolso_inscricao} & \id{reembolso(ce_inscricao)} & Q20 \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Plano 3: índices de cobertura}} \\
+\id{idx_p3_inscricao_pessoa} & \id{inscricao(ce_pessoa, ce_categoria, dt_inscricao, vl_total_inscricao)} & Q02 \\
+\id{idx_p3_inscricao_categoria} & \id{inscricao(ce_categoria, dt_inscricao, cp_id_inscricao, ce_pessoa, vl_total_inscricao)} & Q05--Q09, Q11, Q12, Q14--Q20 \\
+\id{idx_p3_pagamento} & \id{pagamento(ce_inscricao, status_pagamento, tp_pagamento, vl_pagamento)} & Q01, Q06, Q07, Q15, Q20 \\
+\id{idx_p3_documento_inscricao} & \id{documento(ce_inscricao, status_documento, dt_envio)} & Q03, Q16 \\
+\id{idx_p3_documento_status} & \id{documento(status_documento, dt_envio, ce_inscricao)} & Q04 \\
+\id{idx_p3_associacao} & \id{associacao(ce_pessoa, status_associacao, dt_inicio_associacao, dt_fim_associacao)} & Q13, Q18 \\
+\id{idx_p3_reembolso} & \id{reembolso(ce_inscricao, status_reembolso, vl_reembolso)} & Q20 \\
+\end{longtable}
+}
+
+{\small
+\begin{longtable}{@{}P{5.4cm}P{5.0cm}P{3.6cm}@{}}
+\caption{Cobertura das chaves estrangeiras por índices}\label{tab:fks}\\
+\toprule Chave estrangeira & Índice criado automaticamente & Planos que a indexam \\
+\midrule\endfirsthead
+\toprule Chave estrangeira & Índice criado automaticamente & Planos que a indexam \\
+\midrule\endhead
+\bottomrule\endfoot
+\id{uf.ce_pais} & \id{uq_uf_pais_sigla} & -- \\
+\id{cidade.ce_uf} & \id{uq_cidade_uf_nome} & -- \\
+\id{edicao.ce_evento} & \id{uq_edicao_evento_numero} & -- \\
+\id{edicao.ce_cidade} & Nenhum & P1 \\
+\id{categoria_inscricao.ce_edicao} & \id{uq_categoria_edicao_nome} & -- \\
+\id{preco_categoria_faixa.ce_categoria} & \id{pk_preco_categoria_faixa} & -- \\
+\id{preco_categoria_faixa.ce_faixa} & Nenhum & P1 \\
+\id{associacao.ce_pessoa} & Nenhum & P1, P2, P3 \\
+\id{inscricao.ce_pessoa} & Nenhum & P1, P2, P3 \\
+\id{inscricao.ce_categoria} & Nenhum & P1, P2, P3 \\
+\id{historico_status_inscricao.ce_inscricao} & \id{pk_historico_status_inscricao} & -- \\
+\id{pagamento.ce_inscricao} & Nenhum & P1, P2, P3 \\
+\id{documento.ce_inscricao} & Nenhum & P1, P2, P3 \\
+\id{certificado.ce_inscricao} & \id{uq_certificado_via} & -- \\
+\id{reembolso.ce_inscricao} & Nenhum & P1, P2, P3 \\
+\end{longtable}
+}
+
+\subsection{Metodologia de medição}\label{sec:metodologia}
+A medição é feita pelos scripts da pasta \id{medicao}, executados no psql, o cliente de linha de comando que acompanha o PostgreSQL e que o pgAdmin disponibiliza como PSQL Tool. Nenhuma linguagem de programação acessa o banco: os scripts têm apenas SQL e comandos do psql. Cada plano tem seu próprio arquivo (\id{plano_1.sql}, \id{plano_2.sql} e \id{plano_3.sql}), e o \textit{baseline} fica em \id{plano_0_baseline.sql}.
+
+O script principal, \id{medicao.sql}, faz cinco rodadas. Em cada uma, o banco é recriado a partir de \id{marco2.sql} e os quatro cenários são medidos em sequência: o \textit{baseline} (P0) e os planos P1, P2 e P3. Antes de cada cenário, todos os índices dos planos são removidos, os índices do cenário são criados e é executado o \id{VACUUM ANALYZE}, que atualiza as estatísticas do otimizador e o mapa de visibilidade; sem esse mapa, o PostgreSQL não consegue fazer varreduras somente no índice. A ordem dos cenários muda de uma rodada para outra, para que nenhum deles seja sempre o primeiro ou o último a ser medido.
+
+Em cada cenário, cada consulta é executada 21 vezes com \id{EXPLAIN ANALYZE}, repetida pelo comando \texttt{\small\textbackslash watch} do psql (a opção que fixa o número de repetições exige o psql~16 ou posterior). A primeira execução é descartada, como aquecimento. As consultas são exatamente as de \id{marco2.sql}, sem nenhuma alteração, em todos os cenários. São, portanto, 100 execuções válidas por consulta e cenário, 20 em cada rodada, e 8.000 no total. O tempo considerado é o \textit{Execution Time} informado pelo PostgreSQL, que não inclui o planejamento da consulta.
+
+Os arquivos gravados são lidos pelo script \id{resultados.sql} com o comando \texttt{\small\textbackslash copy} do psql. Nesse comando, é o próprio cliente que lê o arquivo e envia as linhas ao servidor, e ele não se confunde com o \id{COPY} do PostgreSQL, vedado pelo documento de recursos não permitidos. Todos os cálculos são feitos em SQL. Para cada consulta e cenário, o script calcula a média e o desvio padrão das 100 execuções. O speedup de uma rodada é a razão entre a média do \textit{baseline} e a média do plano nas 20 execuções daquela rodada, e, para cada consulta e plano, são apresentados a média e o desvio padrão desses cinco speedups. O script também conta, nos planos de execução gravados, os tipos de acesso de cada cenário e os índices que nenhuma consulta usou. O \id{EXPLAIN ANALYZE}, o \id{VACUUM}, o \id{ANALYZE} e os comandos do psql aparecem apenas na medição e não fazem parte de \id{marco2.sql}.
+
+As medições foram feitas no PostgreSQL~18.6 para Windows, em um computador pessoal.
+
+\subsection{Resultados}
+A Tabela~\ref{tab:desempenho} apresenta o tempo de execução de cada consulta em cada cenário, e a Tabela~\ref{tab:speedup_consulta}, o speedup de cada plano em relação ao \textit{baseline}.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}P{1.4cm}P{3.15cm}P{3.0cm}P{3.0cm}P{3.0cm}@{}}
+\caption{Tempo de execução em milissegundos (média $\pm$ desvio padrão de 100 execuções)}\label{tab:desempenho}\\
+\toprule Consulta & Baseline (P0) & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endfirsthead
+\toprule Consulta & Baseline (P0) & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endhead
+\bottomrule\endfoot
+Q01 & 0,357 $\pm$ 0,044 & 0,034 $\pm$ 0,011 & 0,032 $\pm$ 0,010 & 0,030 $\pm$ 0,007 \\
+Q02 & 0,372 $\pm$ 0,039 & 0,037 $\pm$ 0,009 & 0,034 $\pm$ 0,007 & 0,036 $\pm$ 0,008 \\
+Q03 & 0,137 $\pm$ 0,048 & 0,034 $\pm$ 0,016 & 0,029 $\pm$ 0,005 & 0,031 $\pm$ 0,006 \\
+Q04 & 0,763 $\pm$ 0,094 & 0,806 $\pm$ 0,184 & 0,654 $\pm$ 0,156 & 0,614 $\pm$ 0,111 \\
+Q05 & 0,471 $\pm$ 0,154 & 0,112 $\pm$ 0,033 & 0,110 $\pm$ 0,033 & 0,101 $\pm$ 0,018 \\
+Q06 & 0,885 $\pm$ 0,071 & 0,099 $\pm$ 0,031 & 0,095 $\pm$ 0,020 & 0,093 $\pm$ 0,034 \\
+Q07 & 0,900 $\pm$ 0,118 & 0,249 $\pm$ 0,075 & 0,229 $\pm$ 0,059 & 0,216 $\pm$ 0,051 \\
+Q08 & 0,531 $\pm$ 0,092 & 0,197 $\pm$ 0,073 & 0,180 $\pm$ 0,040 & 0,185 $\pm$ 0,051 \\
+Q09 & 0,478 $\pm$ 0,092 & 0,142 $\pm$ 0,052 & 0,145 $\pm$ 0,040 & 0,132 $\pm$ 0,020 \\
+Q10 & 0,038 $\pm$ 0,019 & 0,039 $\pm$ 0,015 & 0,036 $\pm$ 0,019 & 0,034 $\pm$ 0,007 \\
+Q11 & 0,413 $\pm$ 0,099 & 0,062 $\pm$ 0,019 & 0,052 $\pm$ 0,016 & 0,052 $\pm$ 0,015 \\
+Q12 & 0,430 $\pm$ 0,093 & 0,088 $\pm$ 0,023 & 0,084 $\pm$ 0,021 & 0,085 $\pm$ 0,027 \\
+Q13 & 0,117 $\pm$ 0,026 & 0,067 $\pm$ 0,023 & 0,064 $\pm$ 0,017 & 0,069 $\pm$ 0,027 \\
+Q14 & 0,494 $\pm$ 0,098 & 0,161 $\pm$ 0,058 & 0,148 $\pm$ 0,039 & 0,139 $\pm$ 0,029 \\
+Q15 & 15,498 $\pm$ 2,892 & 0,183 $\pm$ 0,046 & 0,176 $\pm$ 0,033 & 0,182 $\pm$ 0,055 \\
+Q16 & 1,123 $\pm$ 0,306 & 0,094 $\pm$ 0,029 & 0,094 $\pm$ 0,029 & 0,084 $\pm$ 0,010 \\
+Q17 & 1,665 $\pm$ 0,292 & 1,349 $\pm$ 0,334 & 1,368 $\pm$ 0,350 & 1,269 $\pm$ 0,207 \\
+Q18 & 1,508 $\pm$ 0,142 & 0,093 $\pm$ 0,032 & 0,083 $\pm$ 0,027 & 0,095 $\pm$ 0,037 \\
+Q19 & 0,791 $\pm$ 0,143 & 0,136 $\pm$ 0,078 & 0,110 $\pm$ 0,033 & 0,106 $\pm$ 0,031 \\
+Q20 & 63,199 $\pm$ 10,673 & 0,493 $\pm$ 0,137 & 0,503 $\pm$ 0,120 & 0,479 $\pm$ 0,101 \\
+\end{longtable}
+}
+
+{\small
+\begin{longtable}{@{}P{1.5cm}P{3.6cm}P{3.6cm}P{3.6cm}@{}}
+\caption{Speedup de cada plano em relação ao \textit{baseline} (média $\pm$ desvio padrão das 5 rodadas)}\label{tab:speedup_consulta}\\
+\toprule Consulta & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endfirsthead
+\toprule Consulta & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endhead
+\bottomrule\endfoot
+Q01 & 10,83 $\pm$ 1,56 & 11,37 $\pm$ 2,23 & 12,03 $\pm$ 1,57 \\
+Q02 & 10,29 $\pm$ 1,79 & 10,83 $\pm$ 0,37 & 10,30 $\pm$ 1,15 \\
+Q03 & 4,13 $\pm$ 0,71 & 4,79 $\pm$ 0,67 & 4,51 $\pm$ 0,78 \\
+Q04 & 0,95 $\pm$ 0,07 & 1,17 $\pm$ 0,12 & 1,25 $\pm$ 0,12 \\
+Q05 & 4,33 $\pm$ 1,34 & 4,32 $\pm$ 1,10 & 4,69 $\pm$ 1,14 \\
+Q06 & 8,99 $\pm$ 0,95 & 9,31 $\pm$ 0,63 & 9,58 $\pm$ 0,81 \\
+Q07 & 3,73 $\pm$ 0,73 & 3,93 $\pm$ 0,17 & 4,22 $\pm$ 0,49 \\
+Q08 & 2,75 $\pm$ 0,46 & 2,96 $\pm$ 0,16 & 2,91 $\pm$ 0,40 \\
+Q09 & 3,40 $\pm$ 0,57 & 3,33 $\pm$ 0,57 & 3,62 $\pm$ 0,45 \\
+Q10 & 1,03 $\pm$ 0,28 & 1,08 $\pm$ 0,25 & 1,13 $\pm$ 0,19 \\
+Q11 & 6,87 $\pm$ 1,82 & 7,94 $\pm$ 1,31 & 7,99 $\pm$ 1,78 \\
+Q12 & 4,96 $\pm$ 0,71 & 5,12 $\pm$ 0,44 & 5,12 $\pm$ 0,71 \\
+Q13 & 1,78 $\pm$ 0,29 & 1,85 $\pm$ 0,24 & 1,72 $\pm$ 0,25 \\
+Q14 & 3,16 $\pm$ 0,57 & 3,35 $\pm$ 0,23 & 3,56 $\pm$ 0,29 \\
+Q15 & 85,68 $\pm$ 18,08 & 87,79 $\pm$ 12,95 & 86,56 $\pm$ 21,66 \\
+Q16 & 12,14 $\pm$ 2,88 & 12,15 $\pm$ 2,63 & 13,44 $\pm$ 2,14 \\
+Q17 & 1,24 $\pm$ 0,16 & 1,23 $\pm$ 0,18 & 1,32 $\pm$ 0,18 \\
+Q18 & 16,31 $\pm$ 1,84 & 18,23 $\pm$ 1,19 & 15,91 $\pm$ 1,63 \\
+Q19 & 6,13 $\pm$ 1,42 & 7,28 $\pm$ 1,03 & 7,70 $\pm$ 1,54 \\
+Q20 & 129,65 $\pm$ 21,97 & 126,15 $\pm$ 19,39 & 132,75 $\pm$ 20,94 \\
+\end{longtable}
+}
+
+A Tabela~\ref{tab:speedup} resume o speedup por grupo de consultas. Nela, a média e o desvio padrão são calculados sobre os speedups médios das consultas do grupo, de modo que o desvio padrão mede o quanto o ganho varia de uma consulta para outra, e não a variação entre medições. Como três consultas avançadas têm speedup muito acima das demais, a tabela traz também a mediana, que é menos sensível a esses valores extremos.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}P{3.3cm}P{3.45cm}P{3.45cm}P{3.45cm}@{}}
+\caption{Speedup por grupo de consultas: média $\pm$ desvio padrão (mediana)}\label{tab:speedup}\\
+\toprule Grupo & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endfirsthead
+\toprule Grupo & Plano 1 & Plano 2 & Plano 3 \\
+\midrule\endhead
+\bottomrule\endfoot
+Intermediárias (Q01--Q10) & 5,04 $\pm$ 3,66 (3,93) & 5,31 $\pm$ 3,81 (4,12) & 5,42 $\pm$ 3,84 (4,36) \\
+Avançadas (Q11--Q20) & 26,79 $\pm$ 44,11 (6,50) & 27,11 $\pm$ 43,35 (7,61) & 27,61 $\pm$ 44,84 (7,84) \\
+Todas as vinte & 15,92 $\pm$ 32,44 (4,64) & 16,21 $\pm$ 31,97 (4,96) & 16,52 $\pm$ 33,00 (4,90) \\
+Todas, exceto Q10 & 16,70 $\pm$ 33,13 (4,96) & 17,01 $\pm$ 32,64 (5,12) & 17,32 $\pm$ 33,70 (5,12) \\
+\end{longtable}
+}
+
+A Tabela~\ref{tab:custo} compara o custo dos planos: quantos índices cada um cria, quanto espaço eles ocupam e que tipos de acesso aparecem nos planos de execução das vinte consultas. As colunas de acesso e de índices sem uso são calculadas pelo \id{resultados.sql} a partir dos planos de execução gravados na medição, e os valores foram os mesmos nas cinco rodadas. O espaço é a soma dos tamanhos dos índices do plano, que o pgAdmin exibe na aba \textit{Statistics} de cada índice.
+
+{\small\setlength{\tabcolsep}{3pt}
+\begin{longtable}{@{}P{1.5cm}P{1.3cm}P{1.8cm}P{1.8cm}P{2.3cm}P{2.3cm}P{1.8cm}@{}}
+\caption{Custo e forma de acesso de cada plano}\label{tab:custo}\\
+\toprule Cenário & Índices & Índices sem uso & Espaço (KiB) & \textit{Index Scan} e \textit{Bitmap} & \textit{Index Only Scan} & \textit{Seq Scan} \\
+\midrule\endfirsthead
+\toprule Cenário & Índices & Índices sem uso & Espaço (KiB) & \textit{Index Scan} e \textit{Bitmap} & \textit{Index Only Scan} & \textit{Seq Scan} \\
+\midrule\endhead
+\bottomrule\endfoot
+P0 & 0 & -- & 0 & -- & -- & 47 \\
+P1 & 8 & 2 & 552 & 26 & 3 & 19 \\
+P2 & 7 & 0 & 896 & 25 & 5 & 18 \\
+P3 & 7 & 0 & 1.360 & 2 & 28 & 18 \\
+\end{longtable}
+}
+
+\noindent As colunas de acesso contam, em uma execução de cada consulta, os nós dos planos de execução que usam os índices do plano; a coluna \textit{Seq Scan} conta todas as varreduras sequenciais. As 18 que sobram nos planos 2 e 3 ocorrem em tabelas pequenas (evento, edição, categoria, faixa e reembolso), lidas de uma só vez para junções por \textit{hash}, na tabela de inscrições em Q04 e nas subconsultas de Q17, discutidas adiante.
+
+\subsection{Análise}
+\noindent\textbf{Os três planos contra o \textit{baseline}.} Os três planos eliminam quase todas as varreduras sequenciais nas tabelas grandes (inscrição, pagamento, documento e associação) e reduzem de 47 para 18 ou 19 o número de \textit{Seq Scan} nos planos de execução. O speedup mediano ficou entre 4,6 e 5,0, e o médio, entre 15,9 e 16,5. Os maiores ganhos vieram das consultas com subconsultas correlacionadas, que são avaliadas uma vez para cada inscrição: Q20 (de 126 a 133 vezes), Q15 (de 86 a 88), Q18 (de 16 a 18) e Q16 (de 12 a 13). Sem índice, cada avaliação percorre a tabela inteira de pagamentos, reembolsos, associações ou documentos; com índice, vira uma busca direta. Q20, por exemplo, caiu de 63,2~ms para cerca de 0,5~ms. Já as buscas por uma inscrição ou um participante (Q01 a Q03) e os relatórios de uma edição ou de um evento (Q05 a Q09, Q11, Q12, Q14 e Q19) tiveram speedup entre 2,7 e 12. Nelas, o ganho é limitado pelo tempo gasto em agregação, ordenação e junção com tabelas pequenas, que os índices não alteram.
+
+\noindent\textbf{Plano 1: a maior parte do ganho vem das chaves estrangeiras.} Sozinho, o Plano 1 obteve quase todo o ganho: seu speedup médio (15,92) fica a 2\% do Plano 2 e a 4\% do Plano 3, e, consulta a consulta, a diferença quase sempre fica dentro de um desvio padrão. Isso se explica pelo recorte: as consultas chegam às tabelas grandes por uma chave estrangeira, e, depois que essa junção é indexada, sobram poucas linhas para filtrar ou ordenar, cerca de 17 inscrições por categoria e uma ou duas tentativas de pagamento por inscrição. A única exceção é Q04, que não teve ganho no Plano 1 (0,95 $\pm$ 0,07). Como ela seleciona os documentos pela situação, e não pela chave estrangeira, o otimizador manteve a varredura sequencial. O plano também criou dois índices que nenhuma consulta usou, em \id{edicao.ce_cidade} e \id{preco_categoria_faixa.ce_faixa}, e que só ocupam espaço.
+
+\noindent\textbf{Plano 2: ganhos onde o filtro ou a ordem importam.} A segunda coluna dos índices compostos trouxe um ganho extra justamente nas consultas que filtram ou ordenam por ela. Em Q04, o índice pela situação encontra diretamente os 145 documentos pendentes, cerca de 5\% da tabela, e o speedup passa a 1,17; o ganho é pequeno porque a consulta ainda percorre as inscrições para fazer a junção. Em Q11 e Q19, que agrupam ou filtram as inscrições pela data, o índice \id{(ce_categoria, dt_inscricao)} permite uma varredura somente no índice, e o speedup sobe de 6,87 para 7,94 e de 6,13 para 7,28, respectivamente. Em Q18, o início da associação passa a fazer parte da busca no índice, em vez de ser verificado depois, linha a linha (de 16,31 para 18,23). Em Q03, a data de envio no índice já entrega os documentos na ordem pedida (de 4,13 para 4,79). Essas diferenças são da ordem de um desvio padrão: indicam uma tendência, mas não são conclusivas.
+
+\noindent\textbf{Plano 3: cobertura com pouco efeito nesta escala.} Do ponto de vista técnico, o Plano 3 fez o que se propunha: 28 acessos passaram a ser varreduras somente no índice, todas sem nenhuma leitura da tabela (\textit{Heap Fetches} igual a zero). O ganho, porém, foi pequeno. Q04 (1,25), Q07 (4,22), Q14 (3,56), Q16 (13,44) e Q19 (7,70) melhoraram, mas Q02, Q13 e Q18 ficaram um pouco abaixo do Plano 2; Q18, por exemplo, caiu de 18,23 para 15,91. Como o banco cabe inteiro na memória, ler a linha da tabela custa pouco, e evitar essa leitura economiza pouco. Em compensação, índices maiores têm mais páginas a percorrer. No fim, o speedup médio do Plano 3 (16,52) supera o do Plano 2 em menos de 2\%.
+
+\noindent\textbf{Consultas sem ganho.} A consulta de controle, Q10, teve speedup entre 1,03 e 1,13 nos três planos, já que é atendida pela chave primária do histórico em todos os cenários. Isso indica que as diferenças nas demais consultas vêm dos índices, e não de variações do ambiente. Em Q17 (de 1,23 a 1,32), as subconsultas sobre o histórico e os certificados já tinham índice desde o \textit{baseline}, mas o otimizador preferiu, em todos os cenários, percorrer essas tabelas uma única vez; os planos ajudaram só no filtro da edição. Em Q13 (de 1,72 a 1,85), as tabelas envolvidas são pequenas, e a consulta já levava apenas 0,12~ms.
+
+\noindent\textbf{Custo e plano adotado.} Os planos diferem mais no custo do que no tempo das consultas. O Plano 3 ocupa 1.360~KiB, 52\% a mais que o Plano 2 (896~KiB) e 2,5 vezes o Plano 1 (552~KiB). Além disso, toda coluna incluída em um índice precisa ser mantida nele: no Plano 3, mudar a situação, a forma ou o valor de um pagamento obriga a atualizar o índice de pagamento, e o mesmo acontece com as situações de documentos, associações e reembolsos, que mudam ao longo do processo de inscrição. Por isso, o plano adotado foi o Plano 2. Ele tem praticamente o mesmo desempenho do Plano 3, atende à fila de documentos pendentes, o que o Plano 1 não faz, e não cria índices sem uso. Seus sete índices estão na seção de indexação de \id{marco2.sql}; os dos planos 1 e 3 aparecem apenas nos scripts de medição.
+
+\noindent\textbf{Escala.} Fora as subconsultas correlacionadas, os tempos do \textit{baseline} ficaram abaixo de 1,7~ms, porque as tabelas têm poucos milhares de linhas. Com volumes maiores, o custo da varredura sequencial cresce na proporção do tamanho da tabela, enquanto o da busca em um índice B-tree cresce de forma logarítmica; a vantagem dos três planos sobre o \textit{baseline} tende, portanto, a aumentar. A diferença entre os planos também pode mudar: quando as tabelas não cabem na memória, evitar a leitura da tabela, como faz o Plano 3, passa a poupar acessos a disco.
+
+\section{Considerações finais}
+A readequação corrigiu os pontos apontados na avaliação do primeiro marco: o script passou a usar SQL portável, a chave composta do preço foi declarada e as regras de domínio e de unicidade passaram a ser restrições do banco. A normalização eliminou o grupo repetitivo de situações da inscrição, a dependência transitiva da localidade da edição e o atributo derivado \id{ano_edicao}, além de deixar explícitas as chaves candidatas, sem criar ciclos no grafo de dependências. As cinquenta consultas formuladas, trinta intermediárias e vinte avançadas, cobrem todos os requisitos mantidos no recorte. Vinte delas foram usadas para comparar três planos de indexação: índices simples nas chaves estrangeiras, índices compostos e índices de cobertura. Os três tiveram speedups semelhantes, com média entre 15,9 e 16,5 e mediana entre 4,6 e 5,0, e chegaram a deixar as subconsultas correlacionadas até 133 vezes mais rápidas. Nessa escala, a maior parte do ganho vem de indexar as chaves estrangeiras. O plano adotado foi o Plano 2, de índices compostos: ele tem praticamente o desempenho do Plano 3, ocupa 34\% menos espaço e atende à fila de documentos pendentes.
+
+\section{Anexos e reprodução}
+A entrega é composta por este relatório, pelo arquivo \id{marco2.sql} e pela pasta \id{medicao}, que contém os scripts de medição de desempenho. Para reproduzi-la, basta um servidor PostgreSQL acessível pelo pgAdmin~4. Para a medição, a PSQL Tool do pgAdmin precisa usar o psql~16 ou posterior, como o que acompanha o PostgreSQL~18.
+
+\begin{enumerate}
+\item No pgAdmin, conecte-se ao servidor e crie um banco de dados vazio.
+\item Abra a ferramenta Query Tool nesse banco.
+\item Carregue o arquivo \id{marco2.sql}.
+\item Execute o arquivo inteiro (Alt+F5 ou botão \textit{Execute script}).
+\end{enumerate}
+
+O arquivo cria as tabelas, a visão e as restrições, popula o banco, cria os índices do Plano 2, executa as cinquenta consultas da Tabela~\ref{tab:todas_consultas} e, por fim, explora os metadados. Como o pgAdmin mostra apenas o resultado do último comando, para ver o resultado de uma consulta basta selecioná-la e executá-la sozinha. O arquivo deve ser executado em um banco vazio; para repetir a execução no mesmo banco, é preciso descomentar os comandos \id{DROP} do início do arquivo.
+
+Para reproduzir a medição das Tabelas~\ref{tab:desempenho} a \ref{tab:custo}:
+
+\begin{enumerate}
+\item No pgAdmin, abra a PSQL Tool em qualquer banco do servidor. Ela fica no menu \textit{Tools}.
+\item Mude para a pasta de trabalho onde os resultados serão gravados, por exemplo \texttt{\small\textbackslash cd 'C:/medicao\_eventos'}.
+\item Execute o script principal, informando o caminho da pasta \id{medicao}, por exemplo \texttt{\small\textbackslash i 'C:/EventOS/medicao/medicao.sql'}.
+\end{enumerate}
+
+O script cria o banco \id{eventos_medicao}, faz as cinco rodadas e grava na pasta de trabalho os tempos de cada rodada e cenário, além do arquivo \id{resultados.txt}, com as médias, os desvios padrão, os speedups, os tipos de acesso e os índices sem uso. No computador da equipe, a execução levou cerca de 30 segundos. Para refazer apenas os cálculos, basta executar de novo o \id{resultados.sql} no banco \id{eventos_medicao}, a partir da mesma pasta de trabalho.
+
+O espaço dos índices, que aparece na Tabela~\ref{tab:custo}, é consultado no próprio pgAdmin. Ao fim da medição, o banco \id{eventos_medicao} fica com os índices do Plano~3. Para ver os de outro plano, execute na PSQL Tool, conectada a esse banco, o arquivo do plano, por exemplo \texttt{\small\textbackslash i 'C:/EventOS/medicao/plano\_1.sql'}. Depois, no navegador do pgAdmin, atualize a lista de índices de cada tabela (\textit{Schemas}, \textit{public}, \textit{Tables}, tabela, \textit{Indexes}) e selecione os índices do plano: o tamanho de cada um aparece na aba \textit{Statistics}.
+
+\end{document}
