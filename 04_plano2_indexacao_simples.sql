@@ -7,7 +7,10 @@ DROP INDEX IF EXISTS
     idx_p2_reembolso_inscricao,
     idx_p3_inscricao_pessoa, idx_p3_inscricao_cat_data,
     idx_p3_pagamento_insc_status, idx_p3_reembolso_insc_status,
-    idx_p3_documento_insc_status, idx_p3_documento_pendente, idx_p3_assoc_ativa;
+    idx_p3_documento_insc_status, idx_p3_documento_pendente, idx_p3_assoc_ativa,
+    idx_p4_excesso_pag_tipo, idx_p4_excesso_pag_valor, idx_p4_excesso_doc_tipo,
+    idx_p4_excesso_evento_tipo, idx_p4_excesso_edicao_mod, idx_p4_excesso_reemb_status,
+    idx_p4_excesso_pessoa_pais, idx_p4_excesso_insc_valor;
 
 -- Cria os 7 índices simples de coluna única
 CREATE INDEX IF NOT EXISTS idx_p2_inscricao_pessoa    ON INSCRICAO (ce_pessoa);
