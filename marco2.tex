@@ -161,7 +161,7 @@ Algumas estruturas foram analisadas e mantidas, porque não violam as formas nor
 
 \section{Novo banco de dados}\label{sec:novobanco}
 \subsection{Modelos conceitual e lógico}
-O novo esquema tem dezesseis tabelas e uma visão. Em relação ao primeiro marco, entraram as tabelas \id{historico_status_inscricao}, \id{pais}, \id{uf} e \id{cidade}, e as demais foram mantidas com as alterações de atributos descritas na Seção~\ref{sec:normalizacao}. A Tabela~\ref{tab:mudancas_modelo} descreve as mudanças no modelo conceitual (entidade-relacionamento) e como cada uma se traduz no modelo lógico (relacional). Entidades e relacionamentos que não aparecem na tabela continuam iguais aos do primeiro marco.
+O novo esquema tem dezesseis tabelas e uma visão. Em relação ao primeiro marco, entraram as tabelas \id{historico_status_inscricao}, \id{pais}, \id{uf} e \id{cidade}, e as demais foram mantidas com as alterações de atributos descritas na Seção~\ref{sec:normalizacao}. A Tabela~\ref{tab:mudancas_modelo} descreve as mudanças no modelo conceitual (entidade-relacionamento) e como cada uma se traduz no modelo lógico (relacional). Entidades e relacionamentos que não aparecem na tabela continuam iguais aos do primeiro marco. Os modelos resultantes estão na Figura~\ref{fig:conceitual} (conceitual) e na Figura~\ref{fig:logico} (lógico).
 
 {\small
 \begin{longtable}{@{}P{2.6cm}P{5.9cm}P{5.6cm}@{}}
@@ -192,8 +192,20 @@ Vinte e sete restrições \id{CHECK} nomeadas (Tabela~\ref{tab:restricoes}). \\
 \end{longtable}
 }
 
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figuras/EventOS_modelo_entidade_relacionamento.png}
+\caption{Modelo entidade-relacionamento}\label{fig:conceitual}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figuras/EventOS_modelo_relacional.png}
+\caption{Modelo relacional}\label{fig:logico}
+\end{figure}
+
 \subsection{Árvore de dependências}\label{sec:arvore}
-As dezesseis tabelas são ligadas por quinze chaves estrangeiras e formam uma árvore: entre duas tabelas quaisquer há um único caminho de referências, de modo que nenhum dado pode ser obtido por dois caminhos com resultados diferentes. É por isso que \id{pessoa} guarda o código ISO do país em \id{pais_pessoa}, validado por \id{ck_pessoa_pais}, sem chave estrangeira para \id{pais}: essa chave fecharia um ciclo com o caminho \id{edicao} $\rightarrow$ \id{cidade} $\rightarrow$ \id{uf} $\rightarrow$ \id{pais}.
+As dezesseis tabelas são ligadas por quinze chaves estrangeiras e formam uma árvore: entre duas tabelas quaisquer há um único caminho de referências (Figura~\ref{fig:logico}), de modo que nenhum dado pode ser obtido por dois caminhos com resultados diferentes. É por isso que \id{pessoa} guarda o código ISO do país em \id{pais_pessoa}, validado por \id{ck_pessoa_pais}, sem chave estrangeira para \id{pais}: essa chave fecharia um ciclo com o caminho \id{edicao} $\rightarrow$ \id{cidade} $\rightarrow$ \id{uf} $\rightarrow$ \id{pais}.
 
 \subsection{Dicionário de dados}
 A Tabela~\ref{tab:dicionario} resume as tabelas do novo esquema. Todos os campos de texto têm tamanho definido, e os valores monetários usam \id{NUMERIC(10,2)}.
